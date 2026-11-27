@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>오늘의 10문제</title>
+<!-- KaTeX: 수식을 예쁘게 그려주는 도구 (integrity = 파일이 바뀌지 않았는지 확인하는 도장) -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css"
+      integrity="sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA" crossorigin="anonymous">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.js"
+        integrity="sha384-CwjPRVHTvLiMBFjEoij+QZViMV5rhTOIp7CJzl24JEqpRDA1sJFHVXXLURktbYYp" crossorigin="anonymous"></script>
+<style>
+  /* ===== 모양 꾸미기 (휴대폰 폭 기준) ===== */
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f3f4f6; color: #1f2937; font-size: 16px; line-height: 1.9;
+         font-family: -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif; }
+  header { position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid #e5e7eb; padding: 10px 14px; }
+  .wrap { max-width: 600px; margin: 0 auto; }
+  h1 { font-size: 17px; margin: 0; line-height: 1.4; }
+  #sub { font-size: 13px; color: #6b7280; line-height: 1.4; }
+  #dots { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin-top: 8px; }
+  .dot { border: 0; border-radius: 8px; height: 30px; background: #e5e7eb; color: #374151; font: inherit; font-size: 13px; padding: 0; cursor: pointer; }
+  .dot.ok { background: #16a34a; color: #fff; }
+  .dot.no { background: #dc2626; color: #fff; }
+  main { padding: 12px 10px 40px; }
+  .card { background: #fff; border-radius: 14px; padding: 14px 14px 16px; margin-bottom: 14px;
+          box-shadow: 0 1px 3px #0001; scroll-margin-top: 110px; }
+  .meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #6b7280; margin-bottom: 6px; line-height: 1.4; }
+  .num { font-size: 18px; font-weight: bold; color: #1d4ed8; }
+  .tag { background: #eef2ff; color: #4338ca; border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+  .body { overflow-wrap: break-word; word-break: keep-all; }
+  img.fig { display: block; max-width: 100%; height: auto; margin: 10px auto; }
+  .math.wide { display: block; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+  .choices { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .choice { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; text-align: left; cursor: pointer;
+            background: #fff; border: 2px solid #e5e7eb; border-radius: 10px; padding: 6px 12px; font: inherit; color: inherit; }
+  .choice .label { font-size: 19px; flex: none; }
+  .choice .content { min-width: 0; flex: 1; overflow-x: auto; overflow-y: hidden; }
+  .choice.selected { border-color: #2563eb; background: #eff6ff; }
+  .choice.right { border-color: #16a34a; background: #f0fdf4; }
+  .choice.wrong { border-color: #dc2626; background: #fef2f2; }
+  .choice:disabled { cursor: default; opacity: 1; }
+  .submit { margin-top: 10px; width: 100%; height: 48px; border: 0; border-radius: 10px; background: #2563eb;
+            color: #fff; font: inherit; font-weight: bold; cursor: pointer; }
+  .submit:disabled { background: #cbd5e1; cursor: default; }
+  .result { margin-top: 10px; font-weight: bold; text-align: center; }
+  .result.ok { color: #16a34a; }
+  .result.no { color: #dc2626; }
+  .error { color: #dc2626; font-size: 14px; text-align: center; margin-top: 6px; }
+  .notice { background: #fff; border-radius: 14px; padding: 36px 20px; text-align: center; }
+  .done { background: #1d4ed8; color: #fff; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1 id="title">오늘의 10문제</h1>
+  <div id="sub">불러오는 중…</div>
+  <div id="dots"></div>
+</div></header>
+<main class="wrap" id="main"></main>
+
+<script>
+'use strict';
+// ===== 설정: 서버 창구 주소 (비밀 아님. 비밀키는 이 파일에 절대 넣지 않아요) =====
+const API = 'https://uozfalwczttsfdtzquih.supabase.co/functions/v1/daily';
+
+// 개인 링크에서 학생번호와 열쇠를 읽어요:  …/#id=S0000&key=열쇠
+// (# 뒤의 글자는 웹페이지를 보관하는 회사에 전달되지 않아서 더 안전해요)
+function readLink() {
+  const p = new URLSearchParams(location.hash.slice(1) || location.search.slice(1));
+  return { id: p.get('id'), key: p.get('key') };
+}
+let link = readLink();
+let data = null; // 오늘의 문제 묶음
+
+const $ = (id) => document.getElementById(id);
+// 화면 조각을 만드는 도우미
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+async function call(payload) {
+  const res = await fetch(API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, id: link.id, key: link.key }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(json.error || 'server'); e.code = json.error; throw e; }
+  return json;
+}
+
+// 본문 조각(글 / 수식 / 그림)을 화면에 붙여요
+function addSegments(parent, segments) {
+  for (const s of segments) {
+    if (s.t === 'text') {
+      s.v.split('\n').forEach((line, i) => {
+        if (i) parent.appendChild(el('br'));
+        parent.appendChild(document.createTextNode(line));
+      });
+    } else if (s.t === 'tex') {
+      const span = el('span', 'math');
+      // \displaystyle: 분수·∑·∫ 을 시험지처럼 큼직하게
+      if (window.katex) katex.render('\\displaystyle ' + s.v, span, { throwOnError: false, strict: 'ignore' });
+      else span.textContent = s.v;
+      parent.appendChild(span);
+    } else if (s.t === 'img') {
+      const img = el('img', 'fig');
+      img.src = s.v;
+      img.alt = '문제 그림';
+      img.addEventListener('error', () => img.replaceWith(el('div', 'error', '그림을 불러오지 못했어요. 새로고침 해주세요.')));
+      parent.appendChild(img);
+    }
+  }
+}
+
+// 화면보다 넓은 수식만 "옆으로 밀어보기"로 바꿔요
+function fixWideMath() {
+  document.querySelectorAll('.body .math').forEach((m) => {
+    m.classList.remove('wide');
+    const box = m.closest('.body');
+    if (m.getBoundingClientRect().width > box.clientWidth + 1) m.classList.add('wide');
+  });
+}
+
+function renderCard(p, index) {
+  const card = el('section', 'card');
+  card.id = 'q' + index;
+
+  const meta = el('div', 'meta');
+  meta.append(el('span', 'num', String(index + 1)), el('span', 'tag', p.basket), el('span', '', p.unit));
+  card.appendChild(meta);
+
+  const body = el('div', 'body');
+  addSegments(body, p.body);
+  card.appendChild(body);
+
+  const list = el('div', 'choices');
+  let selected = null;
+  const submit = el('button', 'submit', '답을 골라주세요');
+  submit.type = 'button';
+  submit.disabled = true;
+
+  for (const c of p.choices) {
+    const b = el('button', 'choice');
+    b.type = 'button';
+    const content = el('span', 'content');
+    addSegments(content, c.segments);
+    b.append(el('span', 'label', c.label), content);
+    if (p.chosen) {
+      b.disabled = true;
+      if (c.label === p.answer) b.classList.add('right');
+      else if (c.label === p.chosen) b.classList.add('wrong');
+    } else {
+      b.addEventListener('click', () => {
+        selected = c.label;
+        list.querySelectorAll('.choice').forEach((x) => x.classList.toggle('selected', x === b));
+        submit.disabled = false;
+        submit.textContent = c.label + ' 제출하기';
+      });
+    }
+    list.appendChild(b);
+  }
+  card.appendChild(list);
+
+  if (p.chosen) {
+    card.appendChild(el('div', 'result ' + (p.correct ? 'ok' : 'no'),
+      p.correct ? '⭕ 정답이에요!' : `❌ 아쉬워요. 정답은 ${p.answer}`));
+  } else {
+    const error = el('div', 'error');
+    submit.addEventListener('click', async () => {
+      submit.disabled = true;
+      submit.textContent = '채점 중…';
+      list.querySelectorAll('.choice').forEach((x) => (x.disabled = true));
+      error.textContent = '';
+      try {
+        const r = await call({ action: 'answer', attemptId: p.attemptId, choice: selected });
+        Object.assign(p, r);
+        const fresh = renderCard(p, index); // 이 문제 칸만 다시 그려요
+        card.replaceWith(fresh);
+        fixWideMath();
+        renderHeader();
+        renderDone();
+      } catch (e) {
+        if (e.code === 'not_today') { load(); return; } // 날짜가 바뀌었으면 새 문제
+        error.textContent = '전송하지 못했어요. 인터넷을 확인하고 다시 눌러주세요.';
+        list.querySelectorAll('.choice').forEach((x) => (x.disabled = false));
+        submit.disabled = false;
+        submit.textContent = selected + ' 다시 제출하기';
+      }
+    });
+    card.append(submit, error);
+  }
+  return card;
+}
+
+// 위쪽 머리글: 몇 개 풀었는지 + 번호 버튼
+function renderHeader() {
+  const list = data.problems;
+  const solved = list.filter((p) => p.chosen).length;
+  const right = list.filter((p) => p.correct).length;
+  const [, month, day] = data.date.split('-').map(Number);
+  $('title').textContent = `${data.name}의 오늘 ${list.length || 10}문제`;
+  $('sub').textContent = list.length ? `${month}월 ${day}일 · 푼 문제 ${solved}/${list.length} · 맞음 ${right}` : `${month}월 ${day}일`;
+  $('dots').replaceChildren(...list.map((p, i) => {
+    const d = el('button', 'dot' + (p.chosen ? (p.correct ? ' ok' : ' no') : ''), String(i + 1));
+    d.type = 'button';
+    d.addEventListener('click', () => $('q' + i).scrollIntoView({ behavior: 'smooth' }));
+    return d;
+  }));
+}
+
+// 다 풀면 맨 아래에 결과
+function renderDone() {
+  const list = data.problems;
+  if (!list.length || list.some((p) => !p.chosen) || $('done')) return;
+  const right = list.filter((p) => p.correct).length;
+  const box = el('div', 'notice done', `🎉 오늘 문제 끝! ${list.length}문제 중 ${right}문제 정답. 내일 또 만나요.`);
+  box.id = 'done';
+  $('main').appendChild(box);
+}
+
+function showNotice(message, retry) {
+  $('dots').replaceChildren();
+  $('sub').textContent = '';
+  const box = el('div', 'notice', message);
+  if (retry) {
+    const b = el('button', 'submit', '다시 시도');
+    b.addEventListener('click', load);
+    box.appendChild(b);
+  }
+  $('main').replaceChildren(box);
+}
+
+let loading = false;
+async function load() {
+  if (loading) return;
+  if (!link.id || !link.key) { showNotice('선생님이 보내준 개인 링크로 들어와 주세요.'); return; }
+  loading = true;
+  showNotice('오늘 문제를 불러오는 중이에요…');
+  try {
+    data = await call({ action: 'today' });
+    renderHeader();
+    if (!data.problems.length) {
+      $('main').replaceChildren(el('div', 'notice', data.notice === 'no_progress'
+        ? '아직 진도가 등록되지 않았어요. 선생님께 말씀해 주세요.'
+        : '오늘 낼 문제가 없어요. 선생님께 말씀해 주세요.'));
+    } else {
+      $('main').replaceChildren(...data.problems.map(renderCard));
+      fixWideMath();
+      renderDone();
+    }
+  } catch (e) {
+    if (e.code === 'bad_link') showNotice('링크가 올바르지 않아요. 선생님께 새 링크를 받아주세요.');
+    else showNotice('문제를 불러오지 못했어요. 인터넷을 확인해 주세요.', true);
+  } finally {
+    loading = false;
+  }
+}
+
+// 어제 열어둔 화면을 다시 보면 새 날짜 문제로 바꿔요
+document.addEventListener('visibilitychange', () => {
+  const now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+  if (!document.hidden && data && data.date !== now) load();
+});
+window.addEventListener('hashchange', () => { link = readLink(); data = null; load(); });
+window.addEventListener('resize', fixWideMath);
+// 수식 글꼴이 늦게 도착하면 폭이 달라지니, 도착할 때마다 다시 재요
+document.fonts && document.fonts.addEventListener('loadingdone', fixWideMath);
+
+load();
+</script>
+</body>
+</html>
