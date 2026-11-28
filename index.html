@@ -51,7 +51,18 @@
   .result.no { color: #dc2626; }
   .error { color: #dc2626; font-size: 14px; text-align: center; margin-top: 6px; }
   .notice { background: #fff; border-radius: 14px; padding: 36px 20px; text-align: center; }
-  .done { background: #1d4ed8; color: #fff; }
+  .done { background: #1d4ed8; color: #fff; margin-bottom: 14px; }
+  .done .submit { background: #fff; color: #1d4ed8; margin-top: 14px; }
+  .dot.picked { background: #2563eb; color: #fff; }
+  .dot.fixed { background: #f59e0b; color: #fff; }  /* 다시 풀어서 맞음 */
+  .choice.before { border-style: dashed; border-color: #f87171; } /* 처음에 골랐던 답 */
+  .result.fixed { color: #d97706; }
+  .hint-btn { margin-top: 10px; border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; border-radius: 10px; padding: 8px 14px; font: inherit; cursor: pointer; }
+  .hint { margin-top: 10px; background: #fffbeb; border-radius: 10px; padding: 10px 12px; color: #78350f; }
+  footer { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #e5e7eb; padding: 8px 14px calc(8px + env(safe-area-inset-bottom)); }
+  footer[hidden] { display: none; }
+  footer .submit { margin-top: 0; }
+  #left { font-size: 13px; color: #6b7280; text-align: center; line-height: 1.5; margin-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -61,11 +72,16 @@
   <div id="dots"></div>
 </div></header>
 <main class="wrap" id="main"></main>
+<footer id="bar" hidden><div class="wrap">
+  <div id="left"></div>
+  <button class="submit" id="send" type="button"></button>
+  <div class="error" id="sendError"></div>
+</div></footer>
 
 <script>
 'use strict';
 // ===== 설정: 서버 창구 주소 (비밀 아님. 비밀키는 이 파일에 절대 넣지 않아요) =====
-const API = 'https://uozfalwczttsfdtzquih.supabase.co/functions/v1/daily';
+const API = 'https://uozfalwczttsfdtzquih.supabase.co/functions/v1/daily-v2';
 
 // 개인 링크에서 학생번호와 열쇠를 읽어요:  …/#id=S0000&key=열쇠
 // (# 뒤의 글자는 웹페이지를 보관하는 회사에 전달되지 않아서 더 안전해요)
@@ -74,7 +90,10 @@ function readLink() {
   return { id: p.get('id'), key: p.get('key') };
 }
 let link = readLink();
-let data = null; // 오늘의 문제 묶음
+let data = null;      // 오늘의 문제 묶음
+let retrying = false; // 오답 다시 푸는 화면인지
+let picks = {};       // 골랐지만 아직 안 낸 답 { 문제번호: '③' }
+let lastActive = 0;   // 마지막으로 화면을 쓴 시각
 
 const $ = (id) => document.getElementById(id);
 // 화면 조각을 만드는 도우미
@@ -96,7 +115,28 @@ async function call(payload) {
   return json;
 }
 
+// 아직 안 낸 답은 휴대폰에 임시 저장 → 카톡 창이 닫혔다 열려도 남아요
+const draftKey = (retry) => `wawa:${link.id}:${data.date}:${retry ? 'retry' : 'first'}`;
+function readDraft(retry) {
+  try { return JSON.parse(localStorage.getItem(draftKey(retry))) || {}; } catch { return {}; }
+}
+function saveDraft() {
+  try { localStorage.setItem(draftKey(retrying), JSON.stringify(picks)); } catch { /* 저장이 막힌 휴대폰은 화면에만 보관 */ }
+}
+
+const unanswered = () => data.problems.filter((p) => !p.chosen);
+const toRetry = () => data.problems.filter((p) => p.correct === false && !p.retryChosen);
+// 지금 답을 골라야 하는 문제들 (없으면 결과 보기 상태)
+const targets = () => (retrying ? toRetry() : unanswered());
+
 // 본문 조각(글 / 수식 / 그림)을 화면에 붙여요
+function addMath(parent, tex) {
+  const span = el('span', 'math');
+  // \displaystyle: 분수·∑·∫ 을 시험지처럼 큼직하게
+  if (window.katex) katex.render('\\displaystyle ' + tex, span, { throwOnError: false, strict: 'ignore' });
+  else span.textContent = tex;
+  parent.appendChild(span);
+}
 function addSegments(parent, segments) {
   for (const s of segments) {
     if (s.t === 'text') {
@@ -105,11 +145,7 @@ function addSegments(parent, segments) {
         parent.appendChild(document.createTextNode(line));
       });
     } else if (s.t === 'tex') {
-      const span = el('span', 'math');
-      // \displaystyle: 분수·∑·∫ 을 시험지처럼 큼직하게
-      if (window.katex) katex.render('\\displaystyle ' + s.v, span, { throwOnError: false, strict: 'ignore' });
-      else span.textContent = s.v;
-      parent.appendChild(span);
+      addMath(parent, s.v);
     } else if (s.t === 'img') {
       const img = el('img', 'fig');
       img.src = s.v;
@@ -129,7 +165,9 @@ function fixWideMath() {
   });
 }
 
-function renderCard(p, index) {
+function renderCard(p) {
+  const index = data.problems.indexOf(p); // 다시 풀기에서도 원래 번호를 보여줘요
+  const open = targets().includes(p);
   const card = el('section', 'card');
   card.id = 'q' + index;
 
@@ -142,93 +180,170 @@ function renderCard(p, index) {
   card.appendChild(body);
 
   const list = el('div', 'choices');
-  let selected = null;
-  const submit = el('button', 'submit', '답을 골라주세요');
-  submit.type = 'button';
-  submit.disabled = true;
-
   for (const c of p.choices) {
     const b = el('button', 'choice');
     b.type = 'button';
     const content = el('span', 'content');
     addSegments(content, c.segments);
     b.append(el('span', 'label', c.label), content);
-    if (p.chosen) {
+    if (open) {
+      if (retrying && c.label === p.chosen) b.classList.add('before');
+      if (picks[p.attemptId] === c.label) b.classList.add('selected');
+      b.addEventListener('click', () => {
+        picks[p.attemptId] = c.label;
+        lastActive = Date.now();
+        saveDraft();
+        list.querySelectorAll('.choice').forEach((x) => x.classList.toggle('selected', x === b));
+        renderHeader();
+        renderBar();
+      });
+    } else {
       b.disabled = true;
       if (c.label === p.answer) b.classList.add('right');
-      else if (c.label === p.chosen) b.classList.add('wrong');
-    } else {
-      b.addEventListener('click', () => {
-        selected = c.label;
-        list.querySelectorAll('.choice').forEach((x) => x.classList.toggle('selected', x === b));
-        submit.disabled = false;
-        submit.textContent = c.label + ' 제출하기';
-      });
+      else if (c.label === p.chosen || c.label === p.retryChosen) b.classList.add('wrong');
     }
     list.appendChild(b);
   }
   card.appendChild(list);
 
-  if (p.chosen) {
-    card.appendChild(el('div', 'result ' + (p.correct ? 'ok' : 'no'),
-      p.correct ? '⭕ 정답이에요!' : `❌ 아쉬워요. 정답은 ${p.answer}`));
-  } else {
-    const error = el('div', 'error');
-    submit.addEventListener('click', async () => {
-      submit.disabled = true;
-      submit.textContent = '채점 중…';
-      list.querySelectorAll('.choice').forEach((x) => (x.disabled = true));
-      error.textContent = '';
-      try {
-        const r = await call({ action: 'answer', attemptId: p.attemptId, choice: selected });
-        Object.assign(p, r);
-        const fresh = renderCard(p, index); // 이 문제 칸만 다시 그려요
-        card.replaceWith(fresh);
-        fixWideMath();
-        renderHeader();
-        renderDone();
-      } catch (e) {
-        if (e.code === 'not_today') { load(); return; } // 날짜가 바뀌었으면 새 문제
-        error.textContent = '전송하지 못했어요. 인터넷을 확인하고 다시 눌러주세요.';
-        list.querySelectorAll('.choice').forEach((x) => (x.disabled = false));
-        submit.disabled = false;
-        submit.textContent = selected + ' 다시 제출하기';
-      }
-    });
-    card.append(submit, error);
+  if (open && retrying) {
+    card.appendChild(el('div', 'result no', `처음 고른 답: ${p.chosen} (점선)`));
+    if (p.hint) {
+      const btn = el('button', 'hint-btn', '💡 힌트 보기');
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        const box = el('div', 'hint');
+        // 힌트 글 속 $…$ 부분은 수식으로 그려요
+        p.hint.split('$').forEach((part, i) => (i % 2 ? addMath(box, part) : box.appendChild(document.createTextNode(part))));
+        btn.replaceWith(box);
+      });
+      card.appendChild(btn);
+    }
+  } else if (p.chosen) {
+    let kind = p.correct ? 'ok' : 'no';
+    let text = p.correct ? '⭕ 정답이에요!' : '❌ 틀렸어요. 다시 풀어보세요.';
+    if (p.retryChosen) {
+      kind = p.retryCorrect ? 'fixed' : 'no';
+      text = p.retryCorrect ? '🔁 다시 풀어서 맞았어요!' : `❌ 아쉬워요. 정답은 ${p.answer}`;
+    }
+    card.appendChild(el('div', 'result ' + kind, text));
+    if (p.solution) { // 다시 풀어도 틀린 문제의 해설
+      const box = el('div', 'hint body');
+      box.appendChild(el('strong', '', '📘 해설'));
+      box.appendChild(el('br'));
+      addSegments(box, p.solution);
+      card.appendChild(box);
+    }
   }
   return card;
 }
 
-// 위쪽 머리글: 몇 개 풀었는지 + 번호 버튼
+// 위쪽 머리글: 상태 글 + 번호 버튼
 function renderHeader() {
   const list = data.problems;
-  const solved = list.filter((p) => p.chosen).length;
-  const right = list.filter((p) => p.correct).length;
   const [, month, day] = data.date.split('-').map(Number);
-  $('title').textContent = `${data.name}의 오늘 ${list.length || 10}문제`;
-  $('sub').textContent = list.length ? `${month}월 ${day}일 · 푼 문제 ${solved}/${list.length} · 맞음 ${right}` : `${month}월 ${day}일`;
-  $('dots').replaceChildren(...list.map((p, i) => {
-    const d = el('button', 'dot' + (p.chosen ? (p.correct ? ' ok' : ' no') : ''), String(i + 1));
+  const right = list.filter((p) => p.correct).length;
+  const fixed = list.filter((p) => p.retryCorrect).length;
+  $('title').textContent = retrying ? `${data.name}의 오답 다시 풀기` : `${data.name}의 오늘 ${list.length || 10}문제`;
+  let status = '';
+  if (list.length && !unanswered().length) status = ` · ${list.length}문제 중 ${right}문제 정답` + (fixed ? ` · 다시 풀어 ${fixed}문제` : '');
+  $('sub').textContent = `${month}월 ${day}일` + status;
+  $('dots').replaceChildren(...(retrying ? toRetry() : list).map((p) => {
+    const i = list.indexOf(p);
+    let state = '';
+    if (targets().includes(p)) state = picks[p.attemptId] ? ' picked' : '';
+    else if (p.chosen) state = p.correct ? ' ok' : p.retryCorrect ? ' fixed' : ' no';
+    const d = el('button', 'dot' + state, String(i + 1));
     d.type = 'button';
     d.addEventListener('click', () => $('q' + i).scrollIntoView({ behavior: 'smooth' }));
     return d;
   }));
 }
 
-// 다 풀면 맨 아래에 결과
-function renderDone() {
-  const list = data.problems;
-  if (!list.length || list.some((p) => !p.chosen) || $('done')) return;
-  const right = list.filter((p) => p.correct).length;
-  const box = el('div', 'notice done', `🎉 오늘 문제 끝! ${list.length}문제 중 ${right}문제 정답. 내일 또 만나요.`);
-  box.id = 'done';
-  $('main').appendChild(box);
+// 아래쪽 제출 막대: 모두 골라야 눌려요
+function renderBar() {
+  armedAt = 0; // 답을 바꾸면 "한 번 더" 상태를 풀어요
+  const list = targets();
+  $('bar').hidden = !list.length;
+  if (!list.length) return;
+  const missing = list.filter((p) => !picks[p.attemptId]);
+  $('left').textContent = missing.length
+    ? `아직 안 고른 문제: ${missing.map((p) => data.problems.indexOf(p) + 1).join(', ')}번`
+    : '다 골랐어요. 제출하면 답을 바꿀 수 없어요.';
+  $('send').disabled = missing.length > 0;
+  $('send').textContent = `${list.length}문제 제출하기 (${list.length - missing.length}/${list.length})`;
 }
+
+// 결과 요약 + "다시 풀기" 버튼
+function summaryBox() {
+  const list = data.problems;
+  const wrong = toRetry().length;
+  const right = list.filter((p) => p.correct).length;
+  const box = el('div', 'notice done', wrong
+    ? `${list.length}문제 중 ${right}문제 정답! 틀린 문제를 한 번 더 풀어보세요.`
+    : `🎉 오늘 문제 끝! ${list.length}문제 중 ${right}문제 정답. 내일 또 만나요.`);
+  if (wrong) {
+    const b = el('button', 'submit', `🔁 틀린 ${wrong}문제 다시 풀기`);
+    b.type = 'button';
+    b.addEventListener('click', () => show(true));
+    box.appendChild(b);
+  }
+  return box;
+}
+
+// 화면 전체 그리기 (retry=true 면 틀린 문제만)
+function show(retry) {
+  lastActive = Date.now();
+  retrying = retry && toRetry().length > 0;
+  picks = readDraft(retrying);
+  const cards = (retrying ? toRetry() : data.problems).map(renderCard);
+  if (!retrying && !unanswered().length) cards.unshift(summaryBox());
+  $('main').replaceChildren(...cards);
+  $('sendError').textContent = '';
+  renderHeader();
+  renderBar();
+  fixWideMath();
+  window.scrollTo(0, 0);
+}
+
+let sending = false;
+let armedAt = 0; // 제출 단추를 처음 누른 시각
+$('send').addEventListener('click', async () => {
+  if (sending) return;
+  // 실수 방지: 두 번 눌러야 제출돼요 (카톡 안 브라우저는 확인창이 안 뜰 수 있어서 단추로 물어봐요)
+  const since = Date.now() - armedAt;
+  if (since < 500) return; // 따닥 두 번 누른 건 무시
+  if (since > 4000) {
+    armedAt = Date.now();
+    const started = armedAt;
+    $('send').textContent = '한 번 더 누르면 제출돼요';
+    setTimeout(() => { if (!sending && armedAt === started) renderBar(); }, 4000);
+    return;
+  }
+  sending = true;
+  $('send').disabled = true;
+  $('send').textContent = '채점 중…';
+  $('sendError').textContent = '';
+  const retry = retrying;
+  try {
+    const answers = targets().map((p) => ({ id: p.attemptId, choice: picks[p.attemptId] }));
+    const next = await call({ action: 'submit', date: data.date, retry, answers });
+    try { localStorage.removeItem(draftKey(retry)); } catch { /* 무시 */ }
+    data = next;
+    show(false); // 채점 결과 화면
+  } catch (e) {
+    if (e.code === 'expired') { load(); return; } // 날짜가 지났으면 새 문제
+    renderBar();
+    $('sendError').textContent = '전송하지 못했어요. 인터넷을 확인하고 다시 눌러주세요. (고른 답은 남아 있어요)';
+  } finally {
+    sending = false;
+  }
+});
 
 function showNotice(message, retry) {
   $('dots').replaceChildren();
   $('sub').textContent = '';
+  $('bar').hidden = true;
   const box = el('div', 'notice', message);
   if (retry) {
     const b = el('button', 'submit', '다시 시도');
@@ -246,15 +361,13 @@ async function load() {
   showNotice('오늘 문제를 불러오는 중이에요…');
   try {
     data = await call({ action: 'today' });
-    renderHeader();
     if (!data.problems.length) {
-      $('main').replaceChildren(el('div', 'notice', data.notice === 'no_progress'
+      showNotice(data.notice === 'no_progress'
         ? '아직 진도가 등록되지 않았어요. 선생님께 말씀해 주세요.'
-        : '오늘 낼 문제가 없어요. 선생님께 말씀해 주세요.'));
+        : '오늘 낼 문제가 없어요. 선생님께 말씀해 주세요.');
     } else {
-      $('main').replaceChildren(...data.problems.map(renderCard));
-      fixWideMath();
-      renderDone();
+      // 다시 풀다가 창이 닫혔으면 다시 풀기 화면으로 돌아가요
+      show(Object.keys(readDraft(true)).length > 0);
     }
   } catch (e) {
     if (e.code === 'bad_link') showNotice('링크가 올바르지 않아요. 선생님께 새 링크를 받아주세요.');
@@ -264,10 +377,13 @@ async function load() {
   }
 }
 
-// 어제 열어둔 화면을 다시 보면 새 날짜 문제로 바꿔요
+// 어제 열어둔 화면을 3시간 넘게 지나 다시 보면 새 날짜 문제로 바꿔요
+// (자정을 넘겨도 풀던 중이면 그대로. 고르던 답이 있으면 낼 수 있게 둬요)
 document.addEventListener('visibilitychange', () => {
   const now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
-  if (!document.hidden && data && data.date !== now) load();
+  const picking = data && targets().some((p) => picks[p.attemptId]);
+  const idle = Date.now() - lastActive > 3 * 60 * 60 * 1000;
+  if (!document.hidden && data && data.date !== now && idle && !picking) load();
 });
 window.addEventListener('hashchange', () => { link = readLink(); data = null; load(); });
 window.addEventListener('resize', fixWideMath);
