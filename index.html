@@ -247,7 +247,9 @@ function renderHeader() {
   $('title').textContent = retrying ? `${data.name}의 오답 다시 풀기` : `${data.name}의 오늘 ${list.length || 10}문제`;
   let status = '';
   if (list.length && !unanswered().length) status = ` · ${list.length}문제 중 ${right}문제 정답` + (fixed ? ` · 다시 풀어 ${fixed}문제` : '');
-  $('sub').textContent = `${month}월 ${day}일` + status;
+  // 하루의 기준은 새벽 6시: 12/8분은 12/9 새벽 6시까지 낼 수 있어요
+  const next = new Date(new Date(data.date + 'T00:00:00').getTime() + 86400000);
+  $('sub').textContent = `${month}월 ${day}일분 · ${next.getMonth() + 1}/${next.getDate()} 새벽 6시까지` + status;
   $('dots').replaceChildren(...(retrying ? toRetry() : list).map((p) => {
     const i = list.indexOf(p);
     let state = '';
@@ -380,7 +382,8 @@ async function load() {
 // 어제 열어둔 화면을 3시간 넘게 지나 다시 보면 새 날짜 문제로 바꿔요
 // (자정을 넘겨도 풀던 중이면 그대로. 고르던 답이 있으면 낼 수 있게 둬요)
 document.addEventListener('visibilitychange', () => {
-  const now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+  // 서버와 똑같이 새벽 6시를 하루의 시작으로 봐요 (6시간 뒤로 민 시각의 한국 날짜)
+  const now = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date(Date.now() - 6 * 3600 * 1000));
   const picking = data && targets().some((p) => picks[p.attemptId]);
   const idle = Date.now() - lastActive > 3 * 60 * 60 * 1000;
   if (!document.hidden && data && data.date !== now && idle && !picking) load();
