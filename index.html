@@ -221,12 +221,13 @@ function renderCard(p) {
   card.appendChild(body);
 
   const list = el('div', 'choices');
-  for (const c of p.choices) {
+  // 6번 "모르겠음": 찍어서 맞히고 넘어가지 않게. 고르면 오답 처리돼서 다시 나와요
+  for (const c of [...p.choices, { label: '모름', mark: '⑥', segments: [{ t: 'text', v: '모르겠음' }] }]) {
     const b = el('button', 'choice');
     b.type = 'button';
     const content = el('span', 'content');
     addSegments(content, c.segments);
-    b.append(el('span', 'label', c.label), content);
+    b.append(el('span', 'label', c.mark || c.label), content);
     if (open) {
       if (retrying && c.label === p.chosen) b.classList.add('before');
       if (picks[p.attemptId] === c.label) b.classList.add('selected');
@@ -248,7 +249,7 @@ function renderCard(p) {
   card.appendChild(list);
 
   if (open && retrying) {
-    card.appendChild(el('div', 'result no', `처음 고른 답: ${p.chosen} (점선)`));
+    card.appendChild(el('div', 'result no', `처음 고른 답: ${p.chosen === '모름' ? '⑥ 모르겠음' : p.chosen} (점선)`));
     if (p.hint) {
       const btn = el('button', 'hint-btn', '💡 힌트 보기');
       btn.type = 'button';
