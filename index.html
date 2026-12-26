@@ -112,16 +112,9 @@ let link = readLink();
 
 // 서비스워커 등록 (설치형 앱의 조건 + 인터넷이 잠깐 끊겨도 화면은 열려요)
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-// 아이폰은 홈 화면 앱이 사파리와 저장공간이 따로라서, 설치 때 개인 링크가 시작 주소로 들어가게 설치 정보를 이 링크로 만들어요
-if (/iPhone|iPad|iPod/.test(navigator.userAgent) && link.id && link.key) {
-  fetch('manifest.webmanifest').then((r) => r.json()).then((m) => {
-    const base = location.href.split('#')[0].split('?')[0];
-    m.start_url = `${base}#id=${encodeURIComponent(link.id)}&key=${encodeURIComponent(link.key)}`;
-    m.scope = base.replace(/[^/]*$/, '');
-    m.icons = m.icons.map((i) => ({ ...i, src: new URL(i.src, base).href }));
-    document.querySelector('link[rel=manifest]').href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }));
-  }).catch(() => {});
-}
+// 아이폰: 설치 정보 파일을 빼면 "홈 화면에 추가" 때 지금 열린 개인 링크가 시작 주소로 저장돼요
+// (파일이 있으면 시작 주소가 링크 없는 첫 화면으로 고정돼요). 그래도 링크가 안 넘어오면 위의 붙여넣기 칸이 나와요.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent)) document.querySelector('link[rel=manifest]')?.remove();
 let data = null;      // 오늘의 문제 묶음
 let retrying = false; // 오답 다시 푸는 화면인지
 let picks = {};       // 골랐지만 아직 안 낸 답 { 문제번호: '③' }
@@ -425,10 +418,31 @@ function showNotice(message, retry) {
   $('main').replaceChildren(box);
 }
 
+// 링크 없이 열렸을 때(예: 아이폰 홈 화면 앱은 사파리와 저장공간이 따로예요): 개인 링크를 한 번 붙여넣으면 앱에 기억해 둬요
+function showLoginBox() {
+  showNotice('선생님이 보내준 개인 링크를 아래에 한 번만 붙여넣어 주세요.');
+  const input = el('input');
+  input.type = 'text'; input.placeholder = '여기에 링크 붙여넣기';
+  input.style.cssText = 'width:100%;margin-top:12px;padding:12px;font-size:16px;border:1px solid #d1d5db;border-radius:8px;';
+  const msg = el('div', '', '');
+  msg.style.cssText = 'color:#b91c1c;font-size:14px;margin-top:6px;';
+  const b = el('button', 'submit', '확인');
+  b.style.marginTop = '10px';
+  b.addEventListener('click', () => {
+    const text = input.value.trim();
+    const m = text.match(/(?:[#?&]|^)id=([^&\s]+).*?[&#?]key=([^&\s]+)/);
+    if (!m) { msg.textContent = '링크를 다시 확인해 주세요. (id= 와 key= 가 들어 있어야 해요)'; return; }
+    try { localStorage.setItem('wawa:login', JSON.stringify({ id: decodeURIComponent(m[1]), key: decodeURIComponent(m[2]) })); } catch { /* 저장이 막히면 이번에만 */ }
+    link = { id: decodeURIComponent(m[1]), key: decodeURIComponent(m[2]) };
+    load();
+  });
+  $('main').querySelector('.notice').append(input, msg, b);
+}
+
 let loading = false;
 async function load() {
   if (loading) return;
-  if (!link.id || !link.key) { showNotice('선생님이 보내준 개인 링크로 들어와 주세요.'); return; }
+  if (!link.id || !link.key) { showLoginBox(); return; }
   loading = true;
   showNotice('오늘 문제를 불러오는 중이에요…');
   try {
