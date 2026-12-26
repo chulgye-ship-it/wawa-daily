@@ -6,6 +6,14 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <title>오늘의 10문제</title>
+<!-- 홈 화면 앱(PWA): 휴대폰 홈 화면에 아이콘으로 설치하면 앱처럼 열려요 -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2563eb">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="오늘의 문제">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
 <!-- KaTeX: 수식을 예쁘게 그려주는 도구 (integrity = 파일이 바뀌지 않았는지 확인하는 도장) -->
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.47/dist/katex.min.css"
       integrity="sha384-nH0MfJ44wi1dd7w6jinlyBgljjS8EJAh2JBoRad8a3VDw2K69vfaaqm4WnR+gXtA" crossorigin="anonymous">
@@ -89,11 +97,31 @@ const API = 'https://uozfalwczttsfdtzquih.supabase.co/functions/v1/daily-v2';
 
 // 개인 링크에서 학생번호와 열쇠를 읽어요:  …/#id=S0000&key=열쇠
 // (# 뒤의 글자는 웹페이지를 보관하는 회사에 전달되지 않아서 더 안전해요)
+// 링크가 있으면 휴대폰에 기억해 두고, 홈 화면 앱처럼 링크 없이 열릴 때는 기억해 둔 것을 써요.
 function readLink() {
   const p = new URLSearchParams(location.hash.slice(1) || location.search.slice(1));
-  return { id: p.get('id'), key: p.get('key') };
+  const id = p.get('id'), key = p.get('key');
+  try {
+    if (id && key) { localStorage.setItem('wawa:login', JSON.stringify({ id, key })); return { id, key }; }
+    const saved = JSON.parse(localStorage.getItem('wawa:login'));
+    if (saved && saved.id && saved.key) return { id: saved.id, key: saved.key };
+  } catch { /* 저장이 막힌 휴대폰은 링크로만 열려요 */ }
+  return { id, key };
 }
 let link = readLink();
+
+// 서비스워커 등록 (설치형 앱의 조건 + 인터넷이 잠깐 끊겨도 화면은 열려요)
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// 아이폰은 홈 화면 앱이 사파리와 저장공간이 따로라서, 설치 때 개인 링크가 시작 주소로 들어가게 설치 정보를 이 링크로 만들어요
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) && link.id && link.key) {
+  fetch('manifest.webmanifest').then((r) => r.json()).then((m) => {
+    const base = location.href.split('#')[0].split('?')[0];
+    m.start_url = `${base}#id=${encodeURIComponent(link.id)}&key=${encodeURIComponent(link.key)}`;
+    m.scope = base.replace(/[^/]*$/, '');
+    m.icons = m.icons.map((i) => ({ ...i, src: new URL(i.src, base).href }));
+    document.querySelector('link[rel=manifest]').href = URL.createObjectURL(new Blob([JSON.stringify(m)], { type: 'application/manifest+json' }));
+  }).catch(() => {});
+}
 let data = null;      // 오늘의 문제 묶음
 let retrying = false; // 오답 다시 푸는 화면인지
 let picks = {};       // 골랐지만 아직 안 낸 답 { 문제번호: '③' }
